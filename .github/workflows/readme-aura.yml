@@ -2,10 +2,11 @@ name: Generate README
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
     paths: 
       - 'readme.source.md'
       - '.github/workflows/readme-aura.yml'
+      - '.github/scripts/readme-aura-motion.mjs'
   schedule:
     - cron: '0 6 * * *'
   workflow_dispatch:
@@ -28,6 +29,20 @@ jobs:
           assets_dir: .github/assets
           github_token: ${{ secrets.GITHUB_TOKEN }}
           github_user: GabrielCassio
-          auto_commit: 'true'
-          commit_message: 'generate README via readme-aura'
+          auto_commit: 'false'
+
+      - name: Animate original radius blurs
+        run: node .github/scripts/readme-aura-motion.mjs
+
+      - name: Commit and push generated README
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md .github/assets
+          if git diff --cached --quiet; then
+            echo "No generated files changed."
+            exit 0
+          fi
+          git commit -m "generate README via readme-aura"
+          git push
           
