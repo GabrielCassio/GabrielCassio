@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const marker = 'data-readme-aura-motion="v7"';
+const marker = 'data-readme-aura-motion="v8"';
 const targets = {
   0: { blurCount: 2 },
   2: { blurCount: 3 },
@@ -14,8 +14,6 @@ const repositoryRoot = path.resolve(scriptDirectory, '../..');
 const readmePath = path.resolve(repositoryRoot, process.argv[2] ?? 'README.md');
 const assetsPath = path.resolve(repositoryRoot, process.argv[3] ?? '.github/assets');
 const readmeDirectory = path.dirname(readmePath);
-const blurSafetyMarginRatio = 0.12;
-const pathSafetyMarginRatio = 0.03;
 const minimumCurveSegments = 20;
 const maximumCurveSegments = 28;
 const trajectoryRounds = 2;
@@ -42,7 +40,29 @@ function getSvgGeometry(svg, assetPath) {
   const sigma = Number(deviation);
   if (!Number.isFinite(sigma)) throw new Error(`Missing blurGlow deviation in ${assetPath}`);
 
-  return { x, y, width, height, sigma };
+  const clipPaths = [...svg.matchAll(/<clipPath\b[^>]*>([\s\S]*?)<\/clipPath>/g)];
+  const outerClip = clipPaths
+    .map(([, contents]) => contents.match(/<path\b([^>]*)>/)?.[1])
+    .find((attributes) => {
+      if (!attributes) return false;
+      return ['x', 'y', 'width', 'height'].every((attribute) => {
+        const value = Number(attributes.match(new RegExp(`\\b${attribute}="([^"]+)"`))?.[1]);
+        const expected = { x, y, width, height }[attribute];
+        return Number.isFinite(value) && value === expected;
+      });
+    });
+  const clipPathData = outerClip?.match(/\bd="([^"]+)"/)?.[1];
+  const cornerRadii = clipPathData?.match(/\ba\s*([-+.\d]+)[ ,]+([-+.\d]+)/i);
+
+  return {
+    x,
+    y,
+    width,
+    height,
+    sigma,
+    cornerRadiusX: cornerRadii ? Number(cornerRadii[1]) : 0,
+    cornerRadiusY: cornerRadii ? Number(cornerRadii[2]) : 0,
+  };
 }
 
 function getNumberAttribute(tag, attribute, assetPath) {
@@ -75,19 +95,15 @@ function createRandom(seedText) {
 }
 
 function getMotionBounds(geometry, ellipse) {
-  const { x, y, width, height, sigma } = geometry;
-  const insetX = Math.min(ellipse.rx + sigma * 3, width * blurSafetyMarginRatio);
-  const insetY = Math.min(ellipse.ry + sigma * 3, height * blurSafetyMarginRatio);
-  const availableX = width - insetX * 2;
-  const availableY = height - insetY * 2;
-  const pathInsetX = availableX * pathSafetyMarginRatio;
-  const pathInsetY = availableY * pathSafetyMarginRatio;
+  const { x, y, width, height, cornerRadiusX, cornerRadiusY } = geometry;
+  const edgeClearanceX = Math.max(1, Math.min(ellipse.rx, width) * 0.015);
+  const edgeClearanceY = Math.max(1, Math.min(ellipse.ry, height) * 0.015);
 
   return {
-    minX: x + insetX + pathInsetX,
-    maxX: x + width - insetX - pathInsetX,
-    minY: y + insetY + pathInsetY,
-    maxY: y + height - insetY - pathInsetY,
+    minX: x + cornerRadiusX + edgeClearanceX,
+    maxX: x + width - cornerRadiusX - edgeClearanceX,
+    minY: y + cornerRadiusY + edgeClearanceY,
+    maxY: y + height - cornerRadiusY - edgeClearanceY,
   };
 }
 
@@ -104,14 +120,14 @@ function getAnchors(start, bounds, random, segmentCount) {
   const spanX = bounds.maxX - bounds.minX;
   const spanY = bounds.maxY - bounds.minY;
   const edgeZones = [
-    [0.02, 0.16, 0.02, 0.16],
-    [0.42, 0.58, 0.02, 0.16],
-    [0.84, 0.98, 0.02, 0.16],
-    [0.84, 0.98, 0.42, 0.58],
-    [0.84, 0.98, 0.84, 0.98],
-    [0.42, 0.58, 0.84, 0.98],
-    [0.02, 0.16, 0.84, 0.98],
-    [0.02, 0.16, 0.42, 0.58],
+    [0.005, 0.06, 0.005, 0.06],
+    [0.44, 0.56, 0.005, 0.06],
+    [0.94, 0.995, 0.005, 0.06],
+    [0.94, 0.995, 0.44, 0.56],
+    [0.94, 0.995, 0.94, 0.995],
+    [0.44, 0.56, 0.94, 0.995],
+    [0.005, 0.06, 0.94, 0.995],
+    [0.005, 0.06, 0.44, 0.56],
   ];
   const points = edgeZones.map(([minX, maxX, minY, maxY]) => ({
     x: bounds.minX + (minX + random() * (maxX - minX)) * spanX,
@@ -288,8 +304,8 @@ function getMotionMarkup(geometry, ellipse, componentIndex, blurIndex, assetPath
   const segmentCount =
     minimumCurveSegments +
     Math.floor(random() * (maximumCurveSegments - minimumCurveSegments + 1));
-  const startInsetX = (bounds.maxX - bounds.minX) * pathSafetyMarginRatio;
-  const startInsetY = (bounds.maxY - bounds.minY) * pathSafetyMarginRatio;
+  const startInsetX = Math.max(0.5, (bounds.maxX - bounds.minX) * 0.002);
+  const startInsetY = Math.max(0.5, (bounds.maxY - bounds.minY) * 0.002);
   const start = {
     x: clamp(ellipse.cx, bounds.minX + startInsetX, bounds.maxX - startInsetX),
     y: clamp(ellipse.cy, bounds.minY + startInsetY, bounds.maxY - startInsetY),
